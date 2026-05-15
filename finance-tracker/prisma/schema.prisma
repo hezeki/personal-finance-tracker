@@ -1,0 +1,126 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum Granularity {
+  DAYS
+  WEEKS
+  MONTHS
+}
+
+enum Timeframe {
+  WEEKLY
+  MONTHLY
+}
+
+enum RecurrenceType {
+  MONTHLY
+  WEEKLY
+}
+
+// ─── Models ───────────────────────────────────────────────────────────────────
+
+model Period {
+  id            Int         @id @default(autoincrement())
+  name          String
+  startDate     DateTime
+  endDate       DateTime
+  granularity   Granularity
+  netFundsStart Decimal
+
+  fundCategories        FundCategory[]
+  budgetCategoryPeriods BudgetCategoryPeriod[]
+  expenses              Expense[]
+}
+
+// One record per period per fund. isNetFunds=true record is auto-created when a
+// Period is created. All other fund categories are user-defined per-period.
+model FundCategory {
+  id                  Int      @id @default(autoincrement())
+  periodId            Int
+  name                String
+  startingBalance     Decimal
+  weeklyReplenishment Decimal?
+  isNetFunds          Boolean  @default(false)
+
+  period Period @relation(fields: [periodId], references: [id], onDelete: Cascade)
+
+  @@unique([periodId, name])
+}
+
+// Global list of expense labels (e.g. "Grocery/Food", "Miscellaneous").
+// budgetCategoryId links the label to a spend-focus budget if applicable.
+// fundCategoryName stores the name of the fund this label flows into (matched
+// by name against FundCategory records for the active period). Null means the
+// expense only affects Net Funds (which is always implicit).
+model ExpenseCategory {
+  id               Int     @id @default(autoincrement())
+  name             String  @unique
+  budgetCategoryId Int?
+  fundCategoryName String?
+
+  budgetCategory BudgetCategory? @relation(fields: [budgetCategoryId], references: [id], onDelete: SetNull)
+  expenses       Expense[]
+}
+
+// Global spend-focus budget definition. Assigned to specific periods via
+// BudgetCategoryPeriod. A budget category tracks all expenses whose
+// ExpenseCategory.budgetCategoryId matches this record's id.
+model BudgetCategory {
+  id         Int       @id @default(autoincrement())
+  name       String
+  allocation Decimal
+  timeframe  Timeframe
+
+  expenseCategories     ExpenseCategory[]
+  budgetCategoryPeriods BudgetCategoryPeriod[]
+}
+
+// Join table: which periods a BudgetCategory is active in.
+model BudgetCategoryPeriod {
+  id               Int @id @default(autoincrement())
+  budgetCategoryId Int
+  periodId         Int
+
+  budgetCategory BudgetCategory @relation(fields: [budgetCategoryId], references: [id], onDelete: Cascade)
+  period         Period         @relation(fields: [periodId], references: [id], onDelete: Cascade)
+
+  @@unique([budgetCategoryId, periodId])
+}
+
+// A single logged transaction. amount may be negative (refunds, cashback).
+// recurringChargeId is set only when the expense was auto-generated.
+model Expense {
+  id                Int      @id @default(autoincrement())
+  periodId          Int
+  specification     String
+  date              DateTime
+  amount            Decimal
+  notes             String?
+  expenseCategoryId Int
+  recurringChargeId Int?
+
+  period          Period           @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  expenseCategory ExpenseCategory  @relation(fields: [expenseCategoryId], references: [id])
+  recurringCharge RecurringCharge? @relation(fields: [recurringChargeId], references: [id], onDelete: SetNull)
+}
+
+// Global recurring charge definition. Auto-generates Expense records when its
+// due date arrives within an active period.
+model RecurringCharge {
+  id             Int            @id @default(autoincrement())
+  name           String
+  amount         Decimal
+  recurrenceType RecurrenceType
+  recurrenceDay  Int
+  isActive       Boolean        @default(true)
+
+  expenses Expense[]
+}
